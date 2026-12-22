@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -141,12 +143,47 @@ class ClickHouseTestClusterTest {
         assertThrows(NullPointerException.class, () -> cluster.awaitDdlQueue(null));
     }
 
-    /** Placeholder for the runtime. Phase 2 replaces it with tests of what these calls really do. */
     @Test
-    void runtimeIsNotImplementedYet() {
+    void listsServersByShardThenReplica() {
         ClickHouseTestCluster cluster = builder.shards(2).replicas(2).build();
 
-        assertThrows(UnsupportedOperationException.class, () -> cluster.node(2, 2));
-        assertThrows(UnsupportedOperationException.class, cluster::start);
+        assertEquals(List.of("ch-s1-r1", "ch-s1-r2", "ch-s2-r1", "ch-s2-r2"),
+                cluster.nodes().stream().map(ClusterNode::hostname).toList());
+        assertThrows(UnsupportedOperationException.class, () -> cluster.nodes().clear());
+    }
+
+    @Test
+    void findsAServerByShardAndReplica() {
+        ClickHouseTestCluster cluster = builder.shards(3).replicas(2).build();
+
+        for (int shard = 1; shard <= 3; shard++) {
+            for (int replica = 1; replica <= 2; replica++) {
+                ClusterNode node = cluster.node(shard, replica);
+                assertEquals("ch-s" + shard + "-r" + replica, node.hostname());
+                assertEquals(shard, node.shard());
+                assertEquals(replica, node.replica());
+            }
+        }
+    }
+
+    @Test
+    void connectionDetailsNeedARunningCluster() {
+        ClickHouseTestCluster cluster = builder.build();
+        ClusterNode node = cluster.node(1, 2);
+
+        for (Executable call : List.<Executable>of(
+                node::host, node::httpPort, node::nativePort, node::httpUrl, node::jdbcUrl, node::logs,
+                () -> node.query("SELECT 1"), () -> node.execute("SELECT 1"))) {
+            IllegalStateException e = assertThrows(IllegalStateException.class, call);
+            assertEquals("ch-s1-r2 isn't running. Start the cluster first.", e.getMessage());
+        }
+        assertThrows(IllegalStateException.class, cluster::jdbcUrl);
+        assertThrows(IllegalStateException.class, cluster::awaitReplication);
+        assertThrows(IllegalStateException.class, cluster::assertSchemaConsistent);
+    }
+
+    @Test
+    void stoppingAClusterThatNeverStartedDoesNothing() {
+        assertDoesNotThrow(builder.build()::stop);
     }
 }

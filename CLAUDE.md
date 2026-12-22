@@ -12,9 +12,11 @@ show the evidence and propose a change. Don't quietly change either side.
 
 ```bash
 mvn test                                 # unit tests, no Docker
-mvn verify                               # unit tests, then the *IT classes on real clusters
+mvn verify                               # unit tests, then *IT classes and README examples on clusters
 mvn verify -DskipITs                     # everything except the clusters
 mvn verify -Dit.test=SomeIT              # one integration test class
+mvn verify -Dclickhouse.version=26.3     # the *IT classes on another version (default: 26.8)
+mvn verify -DforkCount=3                 # three test classes at a time
 python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled examples
 ```
 
@@ -56,16 +58,32 @@ python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled
 - The image has its own `config.d` file, and files merge in name order. Generated config must sort
   after the image's, and user-supplied files after ours, in the order they were added.
 - Passwords can contain any character. Escape them or store a SHA-256 hash.
+- The image's `default` user has no password. We limit it to loopback instead of removing it, because
+  dictionaries with a local source log in as `default`.
+- The 26.12 server image has no shell, so nothing may depend on running commands in a container.
 - Each server needs the same container hostname, network alias, `interserver_http_host` and
   `{replica}` macro.
 - Servers start in parallel, so some can't resolve their peers at first. If readiness is slow or DDL
   tasks don't find their host, suspect the DNS cache.
+
+### Startup
+
+- Keeper has to serve requests before a server starts. A server that can't reach it on the first try
+  waits 5 s before it looks at the `ON CLUSTER` queue again.
+- A lone Keeper waits for its election timeout before it serves: 1 to 2 s by default, 200 to 400 ms
+  in our config.
+- A server uses 200 to 300 MiB right after starting. With a 256 MiB limit, 26.3 and 26.12 never
+  become ready. 512 MiB works.
 
 ### Timeouts
 
 - Keeper raises a client's session timeout to its own `min_session_timeout_ms` (10000 by default)
   and caps it at `session_timeout_ms` (100000). `keeperSessionTimeout(3s)` therefore needs Keeper's
   `coordination_settings` changed as well as the servers' config.
+- `session_timeout_ms` in `system.zookeeper_connection` is what the server asked for. What Keeper
+  granted is `to=` in the answer to its `cons` command.
+- The 26.3 client only checks the session timeout after `operation_timeout_ms` (10000 by default), so
+  we lower that too.
 - `insert_keeper_max_retries` defaults to 20 with up to 10 s of backoff. With Keeper paused, an
   INSERT may hit our query timeout before it returns `TABLE_IS_READ_ONLY` (242).
 - `SYSTEM SYNC REPLICA` takes its timeout from the `receive_timeout` setting. Pass the time left
@@ -76,7 +94,8 @@ python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled
 ### HTTP errors
 
 - `ON CLUSTER` streams a row per host, so a 200 can be sent before the timeout error happens. Send
-  `http_wait_end_of_query=1` so that the status and `X-ClickHouse-Exception-Code` are right.
+  `http_wait_end_of_query=1` so that the status and `X-ClickHouse-Exception-Code` are right. Without
+  it, a timed-out `ON CLUSTER` really does arrive as a 200, with the error in the body.
   `wait_end_of_query` is the deprecated name.
 - An unfinished `ON CLUSTER` task gives code 159 (`TIMEOUT_EXCEEDED`).
 
@@ -99,8 +118,8 @@ python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled
   timeout, name the servers that weren't ready and include their logs.
 - **`stop()`** works when servers or Keeper are paused, and when `start()` failed halfway.
 - **`awaitReplication()`** syncs every replicated table on every server within one deadline.
-- **`awaitDdlQueue()`** uses `system.distributed_ddl_queue`. A NULL status is unfinished. A task that
-  finished with an error is finished, or one deliberately failing DDL would break every later call
-  on a shared cluster.
+- **`awaitDdlQueue()`** uses `system.distributed_ddl_queue`. A server that hasn't finished a task has
+  the status `Inactive` or `Active`, not NULL. A task that finished with an error is finished, or one
+  deliberately failing DDL would break every later call on a shared cluster.
 - **`schemaReport()`** queries each server directly, so an unreachable server is an error and never
   looks like a missing table.

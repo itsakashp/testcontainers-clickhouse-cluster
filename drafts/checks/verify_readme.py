@@ -1,5 +1,6 @@
-"""Checks that every example region in drafts/examples/ appears verbatim in README.md,
-and that every java block in README.md comes from a compiled region."""
+"""Checks that every example region appears verbatim in README.md, and that every java block in
+README.md comes from a compiled region. Examples move from drafts/examples/ to src/test/java/example/
+once they run against a real cluster."""
 import pathlib
 import re
 import sys
@@ -10,7 +11,8 @@ readme = (root / "README.md").read_text()
 marker = re.compile(r"\s*// (end)?region \S+\s*$")
 
 regions = {}
-for path in sorted((root / "drafts/examples").rglob("*.java")):
+examples = [p for folder in ("drafts/examples", "src/test/java/example") for p in (root / folder).rglob("*.java")]
+for path in sorted(examples):
     lines = path.read_text().splitlines()
     starts = {}
     for i, line in enumerate(lines):

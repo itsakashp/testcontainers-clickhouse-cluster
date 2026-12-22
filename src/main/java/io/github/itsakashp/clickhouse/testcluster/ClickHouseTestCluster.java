@@ -2,10 +2,16 @@ package io.github.itsakashp.clickhouse.testcluster;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
+import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.lifecycle.Startable;
 
 /**
@@ -43,35 +49,71 @@ public final class ClickHouseTestCluster implements Startable {
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private final String serverImage;
-    private final String keeperImage;
     private final int shards;
     private final int replicasPerShard;
     private final String clusterName;
     private final String username;
     private final String password;
-    private final Duration ddlTaskTimeout;
-    private final Duration keeperSessionTimeout;
-    private final int serverMemoryLimitMb;
-    private final Duration queryTimeout;
     private final Duration startupTimeout;
-    private final List<String> serverConfigs;
-    private final List<String> usersConfigs;
+
+    private final Network network = Network.newNetwork(); // Docker creates it when something joins
+    private final List<ServerNode> servers;
+    private final ClusterRuntime runtime;
 
     private ClickHouseTestCluster(Builder builder, String keeperImage) {
         this.serverImage = builder.serverImage;
-        this.keeperImage = keeperImage;
         this.shards = builder.shards;
         this.replicasPerShard = builder.replicasPerShard;
         this.clusterName = builder.clusterName;
         this.username = builder.username;
         this.password = builder.password;
-        this.ddlTaskTimeout = builder.ddlTaskTimeout;
-        this.keeperSessionTimeout = builder.keeperSessionTimeout;
-        this.serverMemoryLimitMb = builder.serverMemoryLimitMb;
-        this.queryTimeout = builder.queryTimeout;
         this.startupTimeout = builder.startupTimeout;
-        this.serverConfigs = List.copyOf(builder.serverConfigs);
-        this.usersConfigs = List.copyOf(builder.usersConfigs);
+
+        this.servers = createServers(builder);
+        ContainerMember keeper = new ContainerMember(
+                ConfigFiles.KEEPER_HOSTNAME, keeperImage, network, container -> container
+                        .withExposedPorts(ConfigFiles.KEEPER_PORT)
+                        .withCopyToContainer(
+                                Transferable.of(ConfigFiles.keeper(builder.keeperSessionTimeout)),
+                                ConfigFiles.KEEPER_CONFIG_PATH));
+        this.runtime = new ClusterRuntime(toString(), clusterName, network, keeper, servers);
+    }
+
+    private List<ServerNode> createServers(Builder builder) {
+        List<ConfigFiles.Server> topology = IntStream.rangeClosed(1, shards).boxed()
+                .flatMap(shard -> IntStream.rangeClosed(1, replicasPerShard)
+                        .mapToObj(replica -> new ConfigFiles.Server(shard, replica)))
+                .toList();
+        String interserverSecret = UUID.randomUUID().toString();
+        String users = ConfigFiles.users(username, password, builder.ddlTaskTimeout);
+
+        return topology.stream()
+                .map(server -> new ServerNode(
+                        server,
+                        serverImage,
+                        network,
+                        new HttpSql(server.hostname(), username, password),
+                        builder.queryTimeout,
+                        container -> {
+                            // Without this the image writes its own users.d file, and 26.12 only
+                            // listens on loopback.
+                            container.withEnv("CLICKHOUSE_SKIP_USER_SETUP", "1");
+                            container.withExposedPorts(ConfigFiles.HTTP_PORT, ConfigFiles.NATIVE_PORT);
+                            copyConfig(container, "config.d", builder.serverConfigs, ConfigFiles.server(
+                                    server, topology, clusterName, interserverSecret,
+                                    builder.keeperSessionTimeout, builder.serverMemoryLimitMb));
+                            copyConfig(container, "users.d", builder.usersConfigs, users);
+                        }))
+                .toList();
+    }
+
+    private static void copyConfig(
+            GenericContainer<?> container, String directory, List<String> userFiles, String generated) {
+        container.withCopyToContainer(Transferable.of(generated), ConfigFiles.generatedPath(directory));
+        for (int i = 0; i < userFiles.size(); i++) {
+            container.withCopyToContainer(
+                    Transferable.of(userFiles.get(i)), ConfigFiles.userPath(directory, i));
+        }
     }
 
     /**
@@ -97,13 +139,13 @@ public final class ClickHouseTestCluster implements Startable {
      */
     @Override
     public void start() {
-        throw notImplemented();
+        runtime.start(startupTimeout);
     }
 
     /** Stops and removes every container and the network. Safe to call more than once. */
     @Override
     public void stop() {
-        throw notImplemented();
+        runtime.stop();
     }
 
     // ---------------------------------------------------------------- topology
@@ -142,7 +184,7 @@ public final class ClickHouseTestCluster implements Startable {
      * @return an unmodifiable list with {@code shards() * replicasPerShard()} servers
      */
     public List<ClusterNode> nodes() {
-        throw notImplemented();
+        return List.copyOf(servers);
     }
 
     /**
@@ -163,7 +205,7 @@ public final class ClickHouseTestCluster implements Startable {
             throw new IllegalArgumentException(
                     "replica must be between 1 and " + replicasPerShard + ", got " + replica);
         }
-        throw notImplemented();
+        return servers.get((shard - 1) * replicasPerShard + replica - 1);
     }
 
     /**
@@ -183,7 +225,7 @@ public final class ClickHouseTestCluster implements Startable {
      * @return the network
      */
     public Network network() {
-        throw notImplemented();
+        return network;
     }
 
     // ---------------------------------------------------------------- connecting and querying
@@ -255,7 +297,7 @@ public final class ClickHouseTestCluster implements Startable {
      */
     public void awaitReplication(Duration timeout) {
         requirePositive(timeout, "timeout");
-        throw notImplemented();
+        ReplicationWait.await(servers, timeout);
     }
 
     /** {@link #awaitDdlQueue(Duration)} with a 30 second timeout. */
@@ -288,7 +330,12 @@ public final class ClickHouseTestCluster implements Startable {
      * @return the differences found, if any
      */
     public SchemaReport schemaReport(String... databases) {
-        throw notImplemented();
+        List<String> names = List.of(databases);
+        var schemas = new LinkedHashMap<String, Map<SchemaComparison.TableName, SchemaComparison.Table>>();
+        for (ServerNode server : servers) {
+            schemas.put(server.hostname(), SchemaReader.read(server, names));
+        }
+        return new SchemaReport(clusterName, SchemaComparison.compare(schemas));
     }
 
     /**
@@ -567,7 +614,7 @@ public final class ClickHouseTestCluster implements Startable {
         return xml;
     }
 
-    private static UnsupportedOperationException notImplemented() {
+    static UnsupportedOperationException notImplemented() {
         return new UnsupportedOperationException("Not implemented yet: this is the v0.1 API draft");
     }
 }
