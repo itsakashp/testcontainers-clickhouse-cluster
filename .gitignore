@@ -1,0 +1,17 @@
+# Build output
+target/
+
+# The brief this project was built from, and the archive it arrived in
+PROMPT.md
+/testcontainers-clickhouse-cluster.zip
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+.DS_Store

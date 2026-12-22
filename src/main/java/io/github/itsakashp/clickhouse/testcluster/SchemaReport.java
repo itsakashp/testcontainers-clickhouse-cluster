@@ -1,0 +1,98 @@
+package io.github.itsakashp.clickhouse.testcluster;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * The result of comparing table definitions across every server in a cluster.
+ *
+ * @see ClickHouseTestCluster#schemaReport(String...)
+ */
+public final class SchemaReport {
+
+    /** What differs between servers. */
+    public enum Kind {
+        /** The table exists on some servers and not on others. */
+        MISSING_TABLE,
+        /** The engine differs, e.g. MergeTree on one server and ReplicatedMergeTree on another. */
+        ENGINE_MISMATCH,
+        /** The sorting, partition, primary or sampling key differs. */
+        KEY_MISMATCH,
+        /** A column is missing, or its position, type or default differs. */
+        COLUMN_MISMATCH
+    }
+
+    /**
+     * One difference between servers.
+     *
+     * @param kind what differs
+     * @param database the table's database
+     * @param table the table
+     * @param hosts servers whose definition differs from the most common one
+     * @param detail what differs, in words, e.g. {@code column note is missing}
+     */
+    public record Difference(
+            Kind kind, String database, String table, List<String> hosts, String detail) {
+
+        /** Checks for nulls and copies {@code hosts}. */
+        public Difference {
+            Objects.requireNonNull(kind, "kind");
+            Objects.requireNonNull(database, "database");
+            Objects.requireNonNull(table, "table");
+            hosts = List.copyOf(hosts);
+            Objects.requireNonNull(detail, "detail");
+        }
+    }
+
+    private static final Comparator<Difference> ORDER = Comparator
+            .comparing(Difference::database)
+            .thenComparing(Difference::table)
+            .thenComparing(Difference::kind);
+
+    private final String clusterName;
+    private final List<Difference> differences;
+
+    SchemaReport(String clusterName, List<Difference> differences) {
+        this.clusterName = Objects.requireNonNull(clusterName, "clusterName");
+        this.differences = differences.stream().sorted(ORDER).toList();
+    }
+
+    /**
+     * Whether every server has the same table definitions.
+     *
+     * @return {@code true} if no differences were found
+     */
+    public boolean isConsistent() {
+        return differences.isEmpty();
+    }
+
+    /**
+     * Every difference found, ordered by database, table and kind.
+     *
+     * @return an unmodifiable list, empty when the schema is consistent
+     */
+    public List<Difference> differences() {
+        return differences;
+    }
+
+    /**
+     * One line per difference. This is the failure message of
+     * {@link ClickHouseTestCluster#assertSchemaConsistent(String...)}.
+     */
+    @Override
+    public String toString() {
+        if (differences.isEmpty()) {
+            return "No schema drift in cluster " + clusterName;
+        }
+        StringBuilder out = new StringBuilder()
+                .append("Schema drift in cluster ").append(clusterName).append(": ")
+                .append(differences.size())
+                .append(differences.size() == 1 ? " difference" : " differences");
+        for (Difference d : differences) {
+            out.append('\n').append(String.format("  %-15s %s.%s on %s: %s",
+                    d.kind(), d.database(), d.table(), String.join(", ", d.hosts()), d.detail()));
+        }
+        return out.toString();
+    }
+}
