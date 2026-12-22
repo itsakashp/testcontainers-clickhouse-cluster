@@ -1,0 +1,152 @@
+package io.github.itsakashp.clickhouse.testcluster;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** Everything about the builder and the cluster object that doesn't need Docker. */
+class ClickHouseTestClusterTest {
+
+    private static final String SERVER_IMAGE = "clickhouse/clickhouse-server:26.8";
+
+    private final ClickHouseTestCluster.Builder builder = ClickHouseTestCluster.builder(SERVER_IMAGE);
+
+    @Test
+    void hasTheDocumentedDefaults() {
+        ClickHouseTestCluster cluster = builder.build();
+
+        assertEquals("test_cluster", cluster.clusterName());
+        assertEquals(1, cluster.shards());
+        assertEquals(2, cluster.replicasPerShard());
+        assertEquals("test", cluster.username());
+        assertEquals("test", cluster.password());
+        assertEquals("ClickHouseTestCluster[test_cluster: 1 shard(s) x 2 replica(s), "
+                + "clickhouse/clickhouse-server:26.8]", cluster.toString());
+    }
+
+    @Test
+    void usesConfiguredSettings() {
+        ClickHouseTestCluster cluster = ClickHouseTestCluster.builder("clickhouse/clickhouse-server:26.3")
+                .shards(2)
+                .replicas(3)
+                .clusterName("orders")
+                .credentials("app", "")
+                .ddlTaskTimeout(Duration.ofSeconds(1))
+                .keeperSessionTimeout(Duration.ofSeconds(3))
+                .serverMemoryLimitMb(256)
+                .queryTimeout(Duration.ofMillis(500))
+                .startupTimeout(Duration.ofMinutes(5))
+                .serverConfig("<clickhouse><logger><level>warning</level></logger></clickhouse>")
+                .usersConfig("<clickhouse/>")
+                .build();
+
+        assertEquals("orders", cluster.clusterName());
+        assertEquals(2, cluster.shards());
+        assertEquals(3, cluster.replicasPerShard());
+        assertEquals("app", cluster.username());
+        assertEquals("", cluster.password());
+    }
+
+    // ---------------------------------------------------------------- validation
+
+    @Test
+    void rejectsMissingImages() {
+        assertThrows(NullPointerException.class, () -> ClickHouseTestCluster.builder(null));
+        assertThrows(IllegalArgumentException.class, () -> ClickHouseTestCluster.builder("  "));
+        assertThrows(IllegalArgumentException.class, () -> builder.keeperImage(" "));
+    }
+
+    @Test
+    void rejectsEmptyTopologies() {
+        assertThrows(IllegalArgumentException.class, () -> builder.shards(0));
+        assertThrows(IllegalArgumentException.class, () -> builder.replicas(0));
+    }
+
+    @Test
+    void rejectsNamesThatAreNotIdentifiers() {
+        assertThrows(IllegalArgumentException.class, () -> builder.clusterName("test-cluster"));
+        assertThrows(IllegalArgumentException.class, () -> builder.clusterName("1cluster"));
+        assertThrows(NullPointerException.class, () -> builder.clusterName(null));
+        assertThrows(IllegalArgumentException.class, () -> builder.credentials("bad user", "x"));
+        assertThrows(NullPointerException.class, () -> builder.credentials("ok", null));
+    }
+
+    @Test
+    void rejectsLimitsBelowTheirMinimum() {
+        assertThrows(IllegalArgumentException.class, () -> builder.ddlTaskTimeout(Duration.ofMillis(999)));
+        assertThrows(NullPointerException.class, () -> builder.ddlTaskTimeout(null));
+        assertThrows(IllegalArgumentException.class, () -> builder.keeperSessionTimeout(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> builder.serverMemoryLimitMb(255));
+        assertThrows(IllegalArgumentException.class, () -> builder.queryTimeout(Duration.ofSeconds(-1)));
+        assertThrows(IllegalArgumentException.class, () -> builder.startupTimeout(Duration.ZERO));
+    }
+
+    @Test
+    void rejectsExtraConfigThatIsNotAClickHouseDocument() {
+        assertThrows(IllegalArgumentException.class, () -> builder.serverConfig("<yandex/>"));
+        assertThrows(IllegalArgumentException.class, () -> builder.usersConfig(""));
+    }
+
+    // ---------------------------------------------------------------- Keeper image
+
+    @ParameterizedTest
+    @CsvSource({
+        "clickhouse/clickhouse-server:26.8,           clickhouse/clickhouse-keeper:26.8",
+        "clickhouse/clickhouse-server:26.8-alpine,    clickhouse/clickhouse-keeper:26.8-alpine",
+        "clickhouse/clickhouse-server,                clickhouse/clickhouse-keeper",
+        "registry.local:5000/clickhouse/clickhouse-server:26.3, registry.local:5000/clickhouse/clickhouse-keeper:26.3",
+        "registry.local:5000/clickhouse/clickhouse-server,      registry.local:5000/clickhouse/clickhouse-keeper",
+    })
+    void derivesTheKeeperImageFromTheServerImage(String serverImage, String keeperImage) {
+        assertEquals(keeperImage, ClickHouseTestCluster.deriveKeeperImage(serverImage));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"clickhouse:26.8", "clickhouse/clickhouse-server@sha256:abc"})
+    void refusesToGuessAKeeperImage(String serverImage) {
+        assertThrows(IllegalStateException.class, () -> ClickHouseTestCluster.deriveKeeperImage(serverImage));
+    }
+
+    @Test
+    void needsAnExplicitKeeperImageForOtherServerImages() {
+        ClickHouseTestCluster.Builder official = ClickHouseTestCluster.builder("clickhouse:26.8");
+
+        assertThrows(IllegalStateException.class, official::build);
+        assertDoesNotThrow(() -> official.keeperImage("clickhouse/clickhouse-keeper:26.8").build());
+    }
+
+    // ---------------------------------------------------------------- before start()
+
+    @Test
+    void rejectsServersOutsideTheTopology() {
+        ClickHouseTestCluster cluster = builder.shards(2).replicas(2).build();
+
+        assertThrows(IllegalArgumentException.class, () -> cluster.node(0, 1));
+        assertThrows(IllegalArgumentException.class, () -> cluster.node(3, 1));
+        assertThrows(IllegalArgumentException.class, () -> cluster.node(1, 0));
+        assertThrows(IllegalArgumentException.class, () -> cluster.node(1, 3));
+    }
+
+    @Test
+    void rejectsInvalidWaitTimeouts() {
+        ClickHouseTestCluster cluster = builder.build();
+
+        assertThrows(IllegalArgumentException.class, () -> cluster.awaitReplication(Duration.ZERO));
+        assertThrows(NullPointerException.class, () -> cluster.awaitDdlQueue(null));
+    }
+
+    /** Placeholder for the runtime. Phase 2 replaces it with tests of what these calls really do. */
+    @Test
+    void runtimeIsNotImplementedYet() {
+        ClickHouseTestCluster cluster = builder.shards(2).replicas(2).build();
+
+        assertThrows(UnsupportedOperationException.class, () -> cluster.node(2, 2));
+        assertThrows(UnsupportedOperationException.class, cluster::start);
+    }
+}
