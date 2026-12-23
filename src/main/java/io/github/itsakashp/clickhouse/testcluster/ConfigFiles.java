@@ -254,7 +254,7 @@ final class ConfigFiles {
     // ---------------------------------------------------------------- helpers
 
     /** Rounds up, so a timeout is never shorter than what was asked for. */
-    private static long wholeSeconds(Duration duration) {
+    static long wholeSeconds(Duration duration) {
         return duration.plusNanos(999_999_999).toSeconds();
     }
 

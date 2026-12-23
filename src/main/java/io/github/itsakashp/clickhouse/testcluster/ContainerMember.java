@@ -35,17 +35,23 @@ class ContainerMember implements ClusterMember {
 
     @Override
     public final void pause() {
-        throw ClickHouseTestCluster.notImplemented();
+        requireStarted();
+        if (!isPaused()) {
+            container.getDockerClient().pauseContainerCmd(container.getContainerId()).exec();
+        }
     }
 
     @Override
     public final void unpause() {
-        throw ClickHouseTestCluster.notImplemented();
+        if (isPaused()) {
+            container.getDockerClient().unpauseContainerCmd(container.getContainerId()).exec();
+        }
     }
 
     @Override
     public final boolean isPaused() {
-        throw ClickHouseTestCluster.notImplemented();
+        return container.getContainerId() != null
+                && Boolean.TRUE.equals(container.getCurrentContainerInfo().getState().getPaused());
     }
 
     @Override

@@ -29,7 +29,9 @@ public final class SchemaReport {
      * @param kind what differs
      * @param database the table's database
      * @param table the table
-     * @param hosts servers whose definition differs from the most common one
+     * @param hosts servers whose definition differs from the most common one. On a tie, which is
+     *     every difference between two servers, the first server's definition counts as the most
+     *     common. For {@link Kind#MISSING_TABLE}, the servers that don't have the table.
      * @param detail what differs, in words, e.g. {@code column note is missing}
      */
     public record Difference(

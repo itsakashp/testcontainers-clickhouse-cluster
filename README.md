@@ -139,7 +139,9 @@ void onClusterDdlCatchesUpWhenAReplicaComesBack() {
 }
 ```
 
-Pause `cluster.keeper()` instead to see how your code behaves when replicated tables lose Keeper and turn read-only (`ClusterQueryException.TABLE_IS_READ_ONLY`).
+Pause `cluster.keeper()` instead to see how your code behaves when replicated tables lose Keeper. Once the Keeper session times out, they turn read-only. `SELECT` still works, but `INSERT` keeps retrying, by default for longer than the library's query timeout. Add `SETTINGS insert_keeper_max_retries = 0` to the `INSERT` and it fails at once with `ClusterQueryException.TABLE_IS_READ_ONLY`.
+
+A call that timed out isn't undone. A paused server runs the statement once it's unpaused, and a retrying `INSERT` goes through once Keeper is back.
 
 ## API at a glance
 
@@ -229,8 +231,8 @@ These hostnames resolve only inside the cluster's Docker network. From your test
 | `keeperImage(image)` | `clickhouse/clickhouse-keeper` with the server's tag | Keeper image |
 | `ddlTaskTimeout(duration)` | 5 s | How long `ON CLUSTER` waits for every server (ClickHouse's default is 180 s) |
 | `keeperSessionTimeout(duration)` | 10 s | How quickly servers notice that Keeper is gone |
-| `serverMemoryLimitMb(mb)` | `1024` | `max_server_memory_usage` on each server |
-| `queryTimeout(duration)` | 30 s | Timeout for each query the library sends |
+| `serverMemoryLimitMb(mb)` | `1024` | `max_server_memory_usage` on each server, at least 512 |
+| `queryTimeout(duration)` | 30 s | Timeout for each query the library sends, at least 2 s longer than `ddlTaskTimeout` |
 | `startupTimeout(duration)` | 2 min | How long `start()` waits for the cluster |
 | `serverConfig(xml)` | none | Extra `config.d` file for every server, applied last |
 | `usersConfig(xml)` | none | Extra `users.d` file for every server, applied last |

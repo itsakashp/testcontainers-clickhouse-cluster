@@ -17,10 +17,17 @@ public class ClusterQueryException extends RuntimeException {
      */
     public static final int TIMEOUT_EXCEEDED = 159;
 
-    /** ClickHouse's {@code TABLE_IS_READ_ONLY}: a replicated table has lost its Keeper session. */
+    /**
+     * ClickHouse's {@code TABLE_IS_READ_ONLY}: a replicated table has lost its Keeper session. An
+     * {@code INSERT} only fails with it after {@code insert_keeper_max_retries} retries, which by
+     * default take longer than the query timeout.
+     */
     public static final int TABLE_IS_READ_ONLY = 242;
 
-    /** ClickHouse's {@code KEEPER_EXCEPTION}: a request to Keeper failed. */
+    /**
+     * ClickHouse's {@code KEEPER_EXCEPTION}: a request to Keeper failed, e.g. because the session
+     * timed out while it was waiting for the answer.
+     */
     public static final int KEEPER_EXCEPTION = 999;
 
     private final String hostname;
