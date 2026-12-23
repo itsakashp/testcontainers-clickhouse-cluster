@@ -11,7 +11,7 @@ static final ClickHouseTestCluster cluster =
                 .build(); // 4 servers + 1 Keeper, ready for ON CLUSTER DDL
 ```
 
-> **Status:** work in progress. The v0.1 API is drafted and the implementation is under way. Nothing is on Maven Central yet, and the API may change before 1.0.
+> **Status:** v0.1 is implemented and tested on ClickHouse 26.3, 26.8 and 26.12. It isn't on Maven Central yet, and the API may change before 1.0.
 
 ## Why
 
@@ -139,7 +139,7 @@ void onClusterDdlCatchesUpWhenAReplicaComesBack() {
 }
 ```
 
-Pause `cluster.keeper()` instead to see how your code behaves when replicated tables lose Keeper. Once the Keeper session times out, they turn read-only. `SELECT` still works, but `INSERT` keeps retrying, by default for longer than the library's query timeout. Add `SETTINGS insert_keeper_max_retries = 0` to the `INSERT` and it fails at once with `ClusterQueryException.TABLE_IS_READ_ONLY`.
+Pause `cluster.keeper()` instead to see how your code behaves when replicated tables lose Keeper. They turn read-only once the Keeper session times out, after 10 s by default. `SELECT` still works, but `INSERT` keeps retrying, by default for longer than the library's query timeout. With `SETTINGS insert_keeper_max_retries = 0` it fails with `ClusterQueryException.TABLE_IS_READ_ONLY`, or with `KEEPER_EXCEPTION` if you sent it before the session timed out.
 
 A call that timed out isn't undone. A paused server runs the statement once it's unpaused, and a retrying `INSERT` goes through once Keeper is back.
 

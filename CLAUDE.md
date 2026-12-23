@@ -17,8 +17,12 @@ mvn verify -DskipITs                     # everything except the clusters
 mvn verify -Dit.test=SomeIT              # one integration test class
 mvn verify -Dclickhouse.version=26.3     # the *IT classes on another version (default: 26.8)
 mvn verify -DforkCount=3                 # three test classes at a time
-python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled examples
+python3 scripts/verify_readme.py .       # README Java blocks match the compiled examples
 ```
+
+Every Java block in the README is a `// region` of a file in `src/test/java/example`. Change both
+together. CI (`.github/workflows/build.yml`) runs that check and the whole build for each ClickHouse
+version.
 
 ## Decisions
 

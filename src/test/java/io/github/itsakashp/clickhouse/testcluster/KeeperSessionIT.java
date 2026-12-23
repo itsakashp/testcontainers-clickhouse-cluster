@@ -2,6 +2,7 @@ package io.github.itsakashp.clickhouse.testcluster;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,6 @@ class KeeperSessionIT {
     static final ClickHouseTestCluster cluster = ClickHouseTestCluster.builder(TestImages.SERVER)
             .shards(1)
             .replicas(2)
-            .ddlTaskTimeout(Duration.ofSeconds(2))
             .keeperSessionTimeout(Duration.ofSeconds(3))
             .build();
 
@@ -30,14 +30,16 @@ class KeeperSessionIT {
         createReplicatedTable("without_keeper");
         entry.execute("INSERT INTO default.without_keeper VALUES (1)");
         cluster.awaitReplication();
+        String insert = "INSERT INTO default.without_keeper SETTINGS insert_keeper_max_retries = 0 VALUES (2)";
         cluster.keeper().pause();
         try {
-            Poll.until("both servers have noticed", Duration.ofSeconds(7), () -> cluster.nodes().stream()
-                    .allMatch(node -> node.query("SELECT is_readonly FROM system.replicas WHERE table = 'without_keeper'")
-                            .equals("1")));
+            assertTimeout(Duration.ofSeconds(7), () -> {
+                assertFailsWith(ClusterQueryException.KEEPER_EXCEPTION, () -> entry.execute(insert));
+                Poll.until("both servers have noticed", Duration.ofSeconds(5), () -> cluster.nodes().stream()
+                        .allMatch(node -> node.query("SELECT min(is_readonly) FROM system.replicas").equals("1")));
+            });
 
-            assertFailsWith(ClusterQueryException.TABLE_IS_READ_ONLY, () -> entry.execute(
-                    "INSERT INTO default.without_keeper SETTINGS insert_keeper_max_retries = 0 VALUES (2)"));
+            assertFailsWith(ClusterQueryException.TABLE_IS_READ_ONLY, () -> entry.execute(insert));
             assertEquals("1", replica.query("SELECT * FROM default.without_keeper"));
         } finally {
             cluster.keeper().unpause();

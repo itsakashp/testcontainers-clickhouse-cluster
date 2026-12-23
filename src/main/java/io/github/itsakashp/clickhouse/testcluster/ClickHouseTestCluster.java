@@ -224,7 +224,8 @@ public final class ClickHouseTestCluster implements Startable {
      * <p>A {@code SELECT} still works then. An {@code INSERT} keeps retrying, by default for longer
      * than the query timeout, so the call times out but the rows still arrive once Keeper is back.
      * With {@code SETTINGS insert_keeper_max_retries = 0} it fails with
-     * {@link ClusterQueryException#TABLE_IS_READ_ONLY} at once.
+     * {@link ClusterQueryException#TABLE_IS_READ_ONLY}, or with
+     * {@link ClusterQueryException#KEEPER_EXCEPTION} if it was sent before the session timed out.
      *
      * @return the Keeper, with hostname {@code keeper}
      */
