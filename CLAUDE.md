@@ -30,6 +30,8 @@ version.
 - `io.github.itsakashp:testcontainers-clickhouse-cluster`, `0.1.0-SNAPSHOT`, Apache-2.0.
 - The only runtime dependency is `org.testcontainers:testcontainers`. JUnit,
   `testcontainers-junit-jupiter` and Spring never become runtime dependencies.
+- `spring-boot-test` and `spring-test` are only there to compile the README's Spring example,
+  `example/ReportsIT`. It has no application behind it, so Failsafe skips it.
 - Queries use the JDK's `HttpClient`. No ClickHouse driver.
 - Implementation classes are package-private.
 - Tested against ClickHouse 26.3 and 26.8 (LTS) and 26.12 (latest stable in December 2026).
