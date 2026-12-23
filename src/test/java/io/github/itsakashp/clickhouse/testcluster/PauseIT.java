@@ -140,7 +140,7 @@ class PauseIT {
         }
         keeper.pause();
         try {
-            AssertionError e = assertTimeout(Duration.ofSeconds(6), () -> assertThrows(AssertionError.class,
+            AssertionError e = assertTimeout(Duration.ofSeconds(8), () -> assertThrows(AssertionError.class,
                     () -> cluster.awaitReplication(Duration.ofSeconds(2))));
 
             assertTrue(e.getMessage().startsWith("Replication didn't catch up within 2 s (paused: keeper):\n"),

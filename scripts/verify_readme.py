@@ -12,10 +12,8 @@ root = pathlib.Path(sys.argv[1])
 readme = (root / "README.md").read_text()
 marker = re.compile(r"\s*// (end)?region \S+\s*$")
 
-# ReportsIT is still in drafts/examples, because compiling it needs Spring.
-examples = [p for folder in ("src/test/java/example", "drafts/examples") for p in (root / folder).glob("*.java")]
 regions = {}
-for path in sorted(examples):
+for path in sorted((root / "src/test/java/example").glob("*.java")):
     lines = path.read_text().splitlines()
     starts = {}
     for i, line in enumerate(lines):

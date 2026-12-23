@@ -27,6 +27,8 @@
 
         <testcontainers.version>2.0.5</testcontainers.version>
         <junit.version>5.14.5</junit.version>
+        <spring-boot.version>4.2.1</spring-boot.version>
+        <spring.version>7.1.1</spring.version>
 
         <!-- Surefire and Failsafe are released together and must match. -->
         <surefire.version>3.7.0</surefire.version>
@@ -50,6 +52,20 @@
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Only to compile the README's Spring Boot example, example/ReportsIT. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-test</artifactId>
+            <version>${spring-boot.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <version>${spring.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -104,6 +120,10 @@
                         <include>**/*IT.java</include>
                         <include>example/*Test.java</include>
                     </includes>
+                    <excludes>
+                        <!-- Only compiled: there's no Spring application behind it. -->
+                        <exclude>example/ReportsIT.java</exclude>
+                    </excludes>
                 </configuration>
                 <executions>
                     <execution>
