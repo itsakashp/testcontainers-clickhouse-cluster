@@ -7,10 +7,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** Reads table definitions from one server. An unreachable server is an error, never a missing table. */
 final class SchemaReader {
+
+    /**
+     * A materialized view without a TO table keeps its rows in a table named after the view's UUID.
+     * Other engines with inner tables put what the table is for in front of the UUID.
+     */
+    private static final Pattern INNER_TABLE = Pattern.compile("\\.inner_id\\.(?:(\\w+)\\.)?([0-9a-f-]{36})");
 
     private SchemaReader() {}
 
@@ -27,6 +35,13 @@ final class SchemaReader {
                 ? "database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')"
                 : "database IN (" + databases.stream().map(Tsv::literal).collect(Collectors.joining(", ")) + ")";
 
+        // A refreshable view fills a new .tmp table on every refresh, whenever its server gets to it.
+        List<List<String>> tables = Tsv.rows(server.query("""
+                SELECT database, name, uuid, engine, sorting_key, partition_key, primary_key, sampling_key
+                FROM system.tables
+                WHERE %s AND NOT is_temporary AND NOT startsWith(name, '.tmp.inner_id.')
+                """.formatted(filter)));
+
         Map<TableName, LinkedHashMap<String, Column>> columns = Tsv.rows(server.query("""
                 SELECT database, table, name, type, default_kind, default_expression
                 FROM system.columns
@@ -41,23 +56,29 @@ final class SchemaReader {
                                 (a, b) -> a,
                                 LinkedHashMap::new)));
 
-        List<List<String>> tables = Tsv.rows(server.query("""
-                SELECT database, name, engine, sorting_key, partition_key, primary_key, sampling_key
-                FROM system.tables
-                WHERE %s AND NOT is_temporary
-                """.formatted(filter)));
-
+        Map<String, String> namesByUuid = tables.stream().collect(Collectors.toMap(
+                row -> row.get(2), row -> row.get(1), (a, b) -> a)); // not every database has UUIDs
         return tables.stream().collect(Collectors.toMap(
-                row -> new TableName(row.get(0), row.get(1)),
-                row -> new Table(row.get(2), keys(row), columns.getOrDefault(
+                row -> new TableName(row.get(0), sameNameOnEveryServer(row.get(1), namesByUuid)),
+                row -> new Table(row.get(3), keys(row), columns.getOrDefault(
                         new TableName(row.get(0), row.get(1)), new LinkedHashMap<>()))));
+    }
+
+    /** Names an inner table after its view, because the view's UUID can differ between servers. */
+    private static String sameNameOnEveryServer(String table, Map<String, String> namesByUuid) {
+        Matcher inner = INNER_TABLE.matcher(table);
+        if (!inner.matches() || !namesByUuid.containsKey(inner.group(2))) {
+            return table;
+        }
+        String purpose = inner.group(1) == null ? "" : " " + inner.group(1);
+        return namesByUuid.get(inner.group(2)) + " (inner table" + purpose + ")";
     }
 
     private static Map<String, String> keys(List<String> row) {
         LinkedHashMap<String, String> keys = new LinkedHashMap<>();
         List<String> names = List.of("sorting key", "partition key", "primary key", "sampling key");
         for (int i = 0; i < names.size(); i++) {
-            keys.put(names.get(i), row.get(3 + i));
+            keys.put(names.get(i), row.get(4 + i));
         }
         return keys;
     }
