@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  readme:
+    name: README examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/verify_readme.py .
+
+  test:
+    name: ClickHouse ${{ matrix.clickhouse }}, Java ${{ matrix.java }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        clickhouse: ["26.3", "26.8", "26.12"]
+        java: ["17"]
+        include:
+          - clickhouse: "26.8"
+            java: "25"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - run: mvn -B -ntp verify -Dclickhouse.version=${{ matrix.clickhouse }} -DforkCount=2
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-reports-clickhouse-${{ matrix.clickhouse }}-java-${{ matrix.java }}
+          path: target/*-reports/
