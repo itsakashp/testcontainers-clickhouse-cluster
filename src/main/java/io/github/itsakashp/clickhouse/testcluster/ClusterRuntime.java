@@ -126,12 +126,7 @@ final class ClusterRuntime {
             if (deadline.hasPassed() || hopeless.get()) {
                 return problem;
             }
-            try {
-                deadline.awaitNextPoll();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return "interrupted while waiting: " + problem;
-            }
+            deadline.awaitNextPoll();
         }
     }
 

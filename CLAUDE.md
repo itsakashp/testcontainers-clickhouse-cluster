@@ -73,7 +73,7 @@ python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled
 - A lone Keeper waits for its election timeout before it serves: 1 to 2 s by default, 200 to 400 ms
   in our config.
 - A server uses 200 to 300 MiB right after starting. With a 256 MiB limit, 26.3 and 26.12 never
-  become ready. 512 MiB works.
+  become ready. 512 MiB works, so that's the builder's minimum.
 
 ### Timeouts
 
@@ -83,9 +83,19 @@ python3 drafts/checks/verify_readme.py . # README Java blocks match the compiled
 - `session_timeout_ms` in `system.zookeeper_connection` is what the server asked for. What Keeper
   granted is `to=` in the answer to its `cons` command.
 - The 26.3 client only checks the session timeout after `operation_timeout_ms` (10000 by default), so
-  we lower that too.
-- `insert_keeper_max_retries` defaults to 20 with up to 10 s of backoff. With Keeper paused, an
-  INSERT may hit our query timeout before it returns `TABLE_IS_READ_ONLY` (242).
+  we lower that too. Otherwise a 3 s session takes 10 s to time out there.
+- With Keeper paused, an INSERT with default settings never gets to `TABLE_IS_READ_ONLY` (242). It
+  retries past our query timeout and fails after 120 s with code 159. With
+  `insert_keeper_max_retries=0` it gets 999 if it was waiting when the session timed out, and 242
+  after that.
+- A call that timed out isn't undone. A paused server runs the statement once it's unpaused, and a
+  retrying INSERT goes through once Keeper is back.
+- Without Keeper, reading `system.distributed_ddl_queue` or `system.zookeeper` hangs for a minute.
+- ClickHouse reports an unfinished `ON CLUSTER` task up to a second after
+  `distributed_ddl_task_timeout`. `build()` therefore wants 2 s more for the query timeout.
+- A server that lost its Keeper session takes `ON CLUSTER` tasks again about 1 s after it's unpaused.
+  Paused once more within that second, it needs 5 s. Tests with a short session must not pause the
+  same server twice in a row.
 - `SYSTEM SYNC REPLICA` takes its timeout from the `receive_timeout` setting. Pass the time left
   with each call.
 - A paused container still accepts TCP connections and then never answers. Every query needs a

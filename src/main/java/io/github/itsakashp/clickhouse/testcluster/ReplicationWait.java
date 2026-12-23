@@ -1,7 +1,8 @@
 package io.github.itsakashp.clickhouse.testcluster;
 
+import io.github.itsakashp.clickhouse.testcluster.SchemaComparison.TableName;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,65 +15,87 @@ final class ReplicationWait {
 
     private ReplicationWait() {}
 
-    static void await(List<ServerNode> servers, Duration timeout) {
+    /** Returns one line for each table on each server that's still behind after {@code timeout}. */
+    static List<String> await(List<ServerNode> servers, Duration timeout) {
         Deadline deadline = Deadline.after(timeout);
-        List<String> behind = Parallel.map(servers, server -> syncReplicas(server, deadline)).stream()
+        return Parallel.map(servers, server -> syncReplicas(server, deadline)).stream()
                 .flatMap(List::stream)
                 .toList();
-        if (!behind.isEmpty()) {
-            throw new AssertionError("Replication didn't catch up within " + Deadline.format(timeout)
-                    + ":\n  " + String.join("\n  ", behind));
-        }
     }
 
-    /** Returns one line for each table on this server that hasn't caught up. */
     private static List<String> syncReplicas(ServerNode server, Deadline deadline) {
-        List<List<String>> tables;
+        Map<TableName, String> behind = new LinkedHashMap<>();
         try {
-            tables = Tsv.rows(server.query(
-                    "SELECT database, table FROM system.replicas ORDER BY database, table",
-                    atLeastOneSecond(deadline.remaining()), Map.of()));
+            Tsv.rows(server.query("SELECT database, table FROM system.replicas ORDER BY database, table",
+                            deadline.forQuery(deadline.remaining()), Map.of()))
+                    .forEach(row -> behind.put(new TableName(row.get(0), row.get(1)), "not checked in time"));
         } catch (ClusterQueryException e) {
             return List.of(server.hostname() + ": can't list its tables. " + e.getMessage());
         }
-        List<String> behind = new ArrayList<>();
-        for (List<String> table : tables) {
-            String problem = syncReplica(server, table.get(0), table.get(1), deadline);
-            if (problem != null) {
-                behind.add(server.hostname() + " " + table.get(0) + "." + table.get(1) + ": " + problem);
-            }
-        }
-        return behind;
-    }
 
-    /** Retries until the deadline, because a replica that just got Keeper back is briefly read-only. */
-    private static String syncReplica(ServerNode server, String database, String table, Deadline deadline) {
-        String sql = "SYSTEM SYNC REPLICA " + Tsv.identifier(database) + "." + Tsv.identifier(table);
+        // Each round is more patient than the last, so a stuck table doesn't use up the others' time.
+        // Errors are retried too: a replica that just got Keeper back is read-only for a moment.
+        Duration patience = Duration.ofSeconds(1);
         while (true) {
-            Duration remaining = atLeastOneSecond(deadline.remaining());
-            try {
-                // The server gives up a little before we do, because its message says more than ours.
-                server.query(sql, remaining.plusSeconds(1),
-                        Map.of("receive_timeout", String.valueOf(remaining.toSeconds())));
-                return null;
-            } catch (ClusterQueryException e) {
-                if (TABLE_IS_GONE.contains(e.errorCode())) {
-                    return null;
-                }
+            for (TableName table : List.copyOf(behind.keySet())) {
                 if (deadline.hasPassed()) {
-                    return e.getMessage();
+                    break;
+                }
+                String problem = syncReplica(server, table, deadline.forQuery(patience));
+                if (problem == null) {
+                    behind.remove(table);
+                } else {
+                    behind.put(table, problem);
                 }
             }
-            try {
-                deadline.awaitNextPoll();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return "interrupted while waiting";
+            if (behind.isEmpty() || deadline.hasPassed()) {
+                break;
             }
+            deadline.awaitNextPoll();
+            patience = patience.multipliedBy(2);
+        }
+        return behind.entrySet().stream()
+                .map(entry -> server.hostname() + " " + entry.getKey().database() + "."
+                        + entry.getKey().table() + ": " + entry.getValue())
+                .toList();
+    }
+
+    /** Returns null once the table has caught up, otherwise what's wrong. */
+    private static String syncReplica(ServerNode server, TableName table, Duration timeout) {
+        try {
+            // The server gives up a little before we do, because its answer says more than ours.
+            server.query(
+                    "SYSTEM SYNC REPLICA " + Tsv.identifier(table.database()) + "." + Tsv.identifier(table.table()),
+                    timeout.plusSeconds(1),
+                    Map.of("receive_timeout", String.valueOf(timeout.toMillis() / 1000.0)));
+            return null;
+        } catch (ClusterQueryException e) {
+            if (TABLE_IS_GONE.contains(e.errorCode())) {
+                return null;
+            }
+            return e.errorCode() == ClusterQueryException.TIMEOUT_EXCEEDED
+                    ? firstInQueue(server, table, timeout, e)
+                    : e.getMessage();
         }
     }
 
-    private static Duration atLeastOneSecond(Duration duration) {
-        return duration.compareTo(Duration.ofSeconds(1)) < 0 ? Duration.ofSeconds(1) : duration;
+    /** What a replica that timed out is still waiting for. The error itself doesn't say. */
+    private static String firstInQueue(
+            ServerNode server, TableName table, Duration timeout, ClusterQueryException timedOut) {
+        try {
+            return Tsv.rows(server.query("""
+                    SELECT count() OVER (), trim(type || ' ' || new_part_name),
+                        if(last_exception = '', postpone_reason, last_exception)
+                    FROM system.replication_queue
+                    WHERE database = %s AND table = %s
+                    ORDER BY position LIMIT 1
+                    """.formatted(Tsv.literal(table.database()), Tsv.literal(table.table())), timeout, Map.of()))
+                    .stream().findFirst()
+                    .map(entry -> (entry.get(0) + " left in its replication queue, next is "
+                            + entry.get(1) + ". " + entry.get(2)).strip())
+                    .orElse(timedOut.getMessage());
+        } catch (ClusterQueryException e) {
+            return e.getMessage();
+        }
     }
 }

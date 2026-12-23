@@ -19,6 +19,11 @@ public interface ClusterMember {
      * Freezes every process in the container with Docker's pause. State is kept, connections to
      * the container stop getting answers, and Keeper sessions that depend on it eventually
      * expire. Does nothing if it's already paused.
+     *
+     * <p>A statement sent to a paused server times out for the caller but isn't lost: the server
+     * runs it once it's resumed.
+     *
+     * @throws IllegalStateException if the cluster isn't running
      */
     void pause();
 

@@ -6,12 +6,20 @@ import io.github.itsakashp.clickhouse.testcluster.SchemaComparison.TableName;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** Reads table definitions from one server. An unreachable server is an error, never a missing table. */
 final class SchemaReader {
 
     private SchemaReader() {}
+
+    /** Names of every database on a server. */
+    static Set<String> databases(ServerNode server) {
+        return Tsv.rows(server.query("SELECT name FROM system.databases")).stream()
+                .map(row -> row.get(0))
+                .collect(Collectors.toSet());
+    }
 
     /** Reads the given databases, or every non-system one if none are given. */
     static Map<TableName, Table> read(ServerNode server, List<String> databases) {

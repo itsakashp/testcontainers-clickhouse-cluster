@@ -2,6 +2,7 @@ package io.github.itsakashp.clickhouse.testcluster;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Duration;
@@ -41,8 +42,8 @@ class ClickHouseTestClusterTest {
                 .credentials("app", "")
                 .ddlTaskTimeout(Duration.ofSeconds(1))
                 .keeperSessionTimeout(Duration.ofSeconds(3))
-                .serverMemoryLimitMb(256)
-                .queryTimeout(Duration.ofMillis(500))
+                .serverMemoryLimitMb(512)
+                .queryTimeout(Duration.ofSeconds(3))
                 .startupTimeout(Duration.ofMinutes(5))
                 .serverConfig("<clickhouse><logger><level>warning</level></logger></clickhouse>")
                 .usersConfig("<clickhouse/>")
@@ -84,9 +85,22 @@ class ClickHouseTestClusterTest {
         assertThrows(IllegalArgumentException.class, () -> builder.ddlTaskTimeout(Duration.ofMillis(999)));
         assertThrows(NullPointerException.class, () -> builder.ddlTaskTimeout(null));
         assertThrows(IllegalArgumentException.class, () -> builder.keeperSessionTimeout(Duration.ZERO));
-        assertThrows(IllegalArgumentException.class, () -> builder.serverMemoryLimitMb(255));
+        assertThrows(IllegalArgumentException.class, () -> builder.serverMemoryLimitMb(511));
         assertThrows(IllegalArgumentException.class, () -> builder.queryTimeout(Duration.ofSeconds(-1)));
         assertThrows(IllegalArgumentException.class, () -> builder.startupTimeout(Duration.ZERO));
+    }
+
+    /** ClickHouse's own error about an unfinished statement has to arrive before the library gives up. */
+    @Test
+    void rejectsAQueryTimeoutThatHidesAnUnfinishedOnClusterStatement() {
+        builder.ddlTaskTimeout(Duration.ofMillis(4001)); // ClickHouse gets whole seconds: 5
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                builder.queryTimeout(Duration.ofMillis(6999))::build);
+
+        assertEquals("queryTimeout must be at least PT7S when ddlTaskTimeout is PT4.001S, got PT6.999S. "
+                + "Otherwise an ON CLUSTER statement can fail without ClickHouse's error.", e.getMessage());
+        assertDoesNotThrow(builder.queryTimeout(Duration.ofSeconds(7))::build);
     }
 
     @Test
@@ -173,17 +187,23 @@ class ClickHouseTestClusterTest {
 
         for (Executable call : List.<Executable>of(
                 node::host, node::httpPort, node::nativePort, node::httpUrl, node::jdbcUrl, node::logs,
-                () -> node.query("SELECT 1"), () -> node.execute("SELECT 1"))) {
+                node::pause, () -> node.query("SELECT 1"), () -> node.execute("SELECT 1"))) {
             IllegalStateException e = assertThrows(IllegalStateException.class, call);
             assertEquals("ch-s1-r2 isn't running. Start the cluster first.", e.getMessage());
         }
         assertThrows(IllegalStateException.class, cluster::jdbcUrl);
         assertThrows(IllegalStateException.class, cluster::awaitReplication);
+        assertThrows(IllegalStateException.class, cluster::awaitDdlQueue);
         assertThrows(IllegalStateException.class, cluster::assertSchemaConsistent);
     }
 
     @Test
-    void stoppingAClusterThatNeverStartedDoesNothing() {
-        assertDoesNotThrow(builder.build()::stop);
+    void stoppingOrResumingAClusterThatNeverStartedDoesNothing() {
+        ClickHouseTestCluster cluster = builder.build();
+
+        assertEquals("keeper", cluster.keeper().hostname());
+        assertFalse(cluster.keeper().isPaused());
+        assertDoesNotThrow(cluster.keeper()::unpause);
+        assertDoesNotThrow(cluster::stop);
     }
 }

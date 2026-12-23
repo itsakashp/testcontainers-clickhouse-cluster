@@ -1,6 +1,7 @@
 package io.github.itsakashp.clickhouse.testcluster;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -67,6 +68,27 @@ class LifecycleIT {
         } finally {
             cluster.stop();
         }
+    }
+
+    @Test
+    void stopsWhileAServerAndKeeperArePaused() {
+        ClickHouseTestCluster cluster =
+                ClickHouseTestCluster.builder(TestImages.SERVER).shards(1).replicas(2).build();
+        ClusterNode replica = cluster.node(1, 2);
+        try {
+            cluster.start();
+            replica.pause();
+            cluster.keeper().pause();
+
+            assertTimeout(Duration.ofSeconds(20), cluster::stop);
+            assertEquals(before, inDocker());
+        } finally {
+            // Safe in a finally block even after stop()
+            replica.unpause();
+            cluster.keeper().unpause();
+            cluster.stop();
+        }
+        assertFalse(replica.isPaused());
     }
 
     @Test

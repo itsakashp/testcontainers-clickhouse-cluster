@@ -3,12 +3,16 @@ package io.github.itsakashp.clickhouse.testcluster;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.images.builder.Transferable;
@@ -48,6 +52,9 @@ public final class ClickHouseTestCluster implements Startable {
     private static final Duration DEFAULT_AWAIT_TIMEOUT = Duration.ofSeconds(30);
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
+    /** ClickHouse only checks its ON CLUSTER timeout every second. The rest is for a busy machine. */
+    private static final Duration DDL_TIMEOUT_DELAY = Duration.ofSeconds(2);
+
     private final String serverImage;
     private final int shards;
     private final int replicasPerShard;
@@ -58,6 +65,7 @@ public final class ClickHouseTestCluster implements Startable {
 
     private final Network network = Network.newNetwork(); // Docker creates it when something joins
     private final List<ServerNode> servers;
+    private final ContainerMember keeper;
     private final ClusterRuntime runtime;
 
     private ClickHouseTestCluster(Builder builder, String keeperImage) {
@@ -70,7 +78,7 @@ public final class ClickHouseTestCluster implements Startable {
         this.startupTimeout = builder.startupTimeout;
 
         this.servers = createServers(builder);
-        ContainerMember keeper = new ContainerMember(
+        this.keeper = new ContainerMember(
                 ConfigFiles.KEEPER_HOSTNAME, keeperImage, network, container -> container
                         .withExposedPorts(ConfigFiles.KEEPER_PORT)
                         .withCopyToContainer(
@@ -210,12 +218,18 @@ public final class ClickHouseTestCluster implements Startable {
 
     /**
      * The Keeper container. Pause it to see how your code behaves when replicated tables lose
-     * Keeper and turn read-only.
+     * Keeper and turn read-only, which happens once the
+     * {@linkplain Builder#keeperSessionTimeout(Duration) session times out}.
+     *
+     * <p>A {@code SELECT} still works then. An {@code INSERT} keeps retrying, by default for longer
+     * than the query timeout, so the call times out but the rows still arrive once Keeper is back.
+     * With {@code SETTINGS insert_keeper_max_retries = 0} it fails with
+     * {@link ClusterQueryException#TABLE_IS_READ_ONLY} at once.
      *
      * @return the Keeper, with hostname {@code keeper}
      */
     public ClusterMember keeper() {
-        throw notImplemented();
+        return keeper;
     }
 
     /**
@@ -297,7 +311,8 @@ public final class ClickHouseTestCluster implements Startable {
      */
     public void awaitReplication(Duration timeout) {
         requirePositive(timeout, "timeout");
-        ReplicationWait.await(servers, timeout);
+        failIfAny(ReplicationWait.await(servers, timeout),
+                "Replication didn't catch up within " + Deadline.format(timeout));
     }
 
     /** {@link #awaitDdlQueue(Duration)} with a 30 second timeout. */
@@ -307,7 +322,7 @@ public final class ClickHouseTestCluster implements Startable {
 
     /**
      * Blocks until every {@code ON CLUSTER} task has finished on every server, including servers
-     * that were paused when the task was created.
+     * that were paused when the task was created. A task that failed counts as finished.
      *
      * @param timeout how long to wait
      * @throws AssertionError if tasks are still unfinished in time. The message lists them and
@@ -315,7 +330,21 @@ public final class ClickHouseTestCluster implements Startable {
      */
     public void awaitDdlQueue(Duration timeout) {
         requirePositive(timeout, "timeout");
-        throw notImplemented();
+        failIfAny(DdlQueueWait.await(servers, timeout),
+                "ON CLUSTER tasks didn't finish within " + Deadline.format(timeout));
+    }
+
+    /** Also names the members that are paused, because that's the usual reason. */
+    private void failIfAny(List<String> problems, String summary) {
+        if (problems.isEmpty()) {
+            return;
+        }
+        String paused = Stream.concat(servers.stream(), Stream.of(keeper))
+                .filter(ContainerMember::isPaused)
+                .map(ContainerMember::hostname)
+                .collect(Collectors.joining(", "));
+        throw new AssertionError(summary + (paused.isEmpty() ? "" : " (paused: " + paused + ")")
+                + ":\n  " + String.join("\n  ", problems));
     }
 
     // ---------------------------------------------------------------- schema
@@ -328,12 +357,21 @@ public final class ClickHouseTestCluster implements Startable {
      * @param databases databases to compare. None means every database except {@code system},
      *     {@code information_schema} and {@code INFORMATION_SCHEMA}.
      * @return the differences found, if any
+     * @throws IllegalArgumentException if no server has one of the given databases
      */
     public SchemaReport schemaReport(String... databases) {
         List<String> names = List.of(databases);
+        Set<String> notFound = new LinkedHashSet<>(names);
         var schemas = new LinkedHashMap<String, Map<SchemaComparison.TableName, SchemaComparison.Table>>();
         for (ServerNode server : servers) {
             schemas.put(server.hostname(), SchemaReader.read(server, names));
+            if (!notFound.isEmpty()) {
+                notFound.removeAll(SchemaReader.databases(server));
+            }
+        }
+        if (!notFound.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "No server in " + this + " has a database named " + String.join(" or ", notFound));
         }
         return new SchemaReport(clusterName, SchemaComparison.compare(schemas));
     }
@@ -343,6 +381,7 @@ public final class ClickHouseTestCluster implements Startable {
      *
      * @param databases databases to compare. None means every non-system database.
      * @throws AssertionError with the {@link SchemaReport} as its message
+     * @throws IllegalArgumentException if no server has one of the given databases
      */
     public void assertSchemaConsistent(String... databases) {
         SchemaReport report = schemaReport(databases);
@@ -474,11 +513,11 @@ public final class ClickHouseTestCluster implements Startable {
          * ClickHouse's memory limit on each server ({@code max_server_memory_usage}).
          * Default: 1024 MiB.
          *
-         * @param megabytes at least 256
+         * @param megabytes at least 512. With 256, a server may never become ready
          * @return this builder
          */
         public Builder serverMemoryLimitMb(int megabytes) {
-            this.serverMemoryLimitMb = requireAtLeast(256, megabytes, "serverMemoryLimitMb");
+            this.serverMemoryLimitMb = requireAtLeast(512, megabytes, "serverMemoryLimitMb");
             return this;
         }
 
@@ -486,7 +525,8 @@ public final class ClickHouseTestCluster implements Startable {
          * Timeout for each query the library sends, so a paused server fails the call instead of
          * hanging it. Default: 30 seconds.
          *
-         * @param timeout a positive duration
+         * @param timeout at least 2 seconds longer than {@link #ddlTaskTimeout(Duration)}, because
+         *     ClickHouse can report that timeout more than a second late
          * @return this builder
          */
         public Builder queryTimeout(Duration timeout) {
@@ -535,10 +575,18 @@ public final class ClickHouseTestCluster implements Startable {
          *
          * @return a cluster that isn't running yet
          * @throws IllegalStateException if no Keeper image was set and none can be derived from
-         *     the server image
+         *     the server image, or if the {@linkplain #queryTimeout(Duration) query timeout} is
+         *     less than 2 seconds longer than the {@linkplain #ddlTaskTimeout(Duration) ON CLUSTER
+         *     timeout}
          */
         public ClickHouseTestCluster build() {
             String keeper = keeperImage != null ? keeperImage : deriveKeeperImage(serverImage);
+            Duration shortest = Duration.ofSeconds(ConfigFiles.wholeSeconds(ddlTaskTimeout)).plus(DDL_TIMEOUT_DELAY);
+            if (queryTimeout.compareTo(shortest) < 0) {
+                throw new IllegalStateException("queryTimeout must be at least " + shortest
+                        + " when ddlTaskTimeout is " + ddlTaskTimeout + ", got " + queryTimeout
+                        + ". Otherwise an ON CLUSTER statement can fail without ClickHouse's error.");
+            }
             return new ClickHouseTestCluster(this, keeper);
         }
     }
@@ -612,9 +660,5 @@ public final class ClickHouseTestCluster implements Startable {
                     name + " must be a whole <clickhouse>...</clickhouse> document");
         }
         return xml;
-    }
-
-    static UnsupportedOperationException notImplemented() {
-        return new UnsupportedOperationException("Not implemented yet: this is the v0.1 API draft");
     }
 }

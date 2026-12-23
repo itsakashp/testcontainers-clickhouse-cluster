@@ -6,6 +6,7 @@ import java.time.Duration;
 final class Deadline {
 
     private static final Duration POLL_INTERVAL = Duration.ofMillis(100);
+    private static final Duration SHORTEST_STEP = Duration.ofSeconds(1);
 
     private final Duration timeout;
     private final long start = System.nanoTime();
@@ -24,6 +25,16 @@ final class Deadline {
         return left.isNegative() ? Duration.ZERO : left;
     }
 
+    /**
+     * Timeout for a query that's part of the operation: the time left, but no more than
+     * {@code atMost}, and always enough for a healthy server to answer.
+     */
+    Duration forQuery(Duration atMost) {
+        Duration left = remaining();
+        Duration step = left.compareTo(atMost) < 0 ? left : atMost;
+        return step.compareTo(SHORTEST_STEP) < 0 ? SHORTEST_STEP : step;
+    }
+
     boolean hasPassed() {
         return remaining().isZero();
     }
@@ -32,10 +43,19 @@ final class Deadline {
         return Duration.ofNanos(System.nanoTime() - start);
     }
 
-    /** Waits a moment before the next poll, but never past the deadline. */
-    void awaitNextPoll() throws InterruptedException {
+    /**
+     * Waits a moment before the next poll, but never past the deadline.
+     *
+     * @throws IllegalStateException if the thread is interrupted. It stays interrupted.
+     */
+    void awaitNextPoll() {
         Duration left = remaining();
-        Thread.sleep((left.compareTo(POLL_INTERVAL) < 0 ? left : POLL_INTERVAL).toMillis());
+        try {
+            Thread.sleep((left.compareTo(POLL_INTERVAL) < 0 ? left : POLL_INTERVAL).toMillis());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for the cluster", e);
+        }
     }
 
     /** {@code 30 s} or {@code 0.5 s}, for messages. */

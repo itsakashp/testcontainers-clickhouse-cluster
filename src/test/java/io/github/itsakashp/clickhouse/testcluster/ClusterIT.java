@@ -132,6 +132,7 @@ class ClusterIT {
 
         assertEquals(57, e.errorCode()); // TABLE_ALREADY_EXISTS
         assertTrue(e.getMessage().contains("ch-s2-r2"), e::getMessage);
+        cluster.awaitDdlQueue(Duration.ofSeconds(5)); // a task that failed has finished too
     }
 
     // ---------------------------------------------------------------- checks that have to be able to fail
@@ -152,8 +153,9 @@ class ClusterIT {
                     () -> cluster.awaitReplication(Duration.ofSeconds(2)));
 
             assertEquals(2, e.getMessage().lines().count(), e::getMessage);
-            assertTrue(e.getMessage().startsWith(
-                    "Replication didn't catch up within 2 s:\n  ch-s1-r2 default.behind: "), e::getMessage);
+            assertTrue(e.getMessage().startsWith("Replication didn't catch up within 2 s:\n"
+                    + "  ch-s1-r2 default.behind: 1 left in its replication queue, next is GET_PART all_0_0_0. "),
+                    e::getMessage);
         } finally {
             replica.execute("SYSTEM START FETCHES default.behind");
         }
@@ -176,5 +178,16 @@ class ClusterIT {
                   MISSING_TABLE   drift.orders on ch-s2-r1: missing, but exists on ch-s1-r1, ch-s1-r2, ch-s2-r2""",
                 e.getMessage());
         cluster.execute("DROP DATABASE drift ON CLUSTER '{cluster}'");
+    }
+
+    @Test
+    void aDatabaseThatNoServerHasIsAMistakeInTheTest() {
+        cluster.node(2, 2).execute("CREATE DATABASE only_on_one_server");
+
+        cluster.assertSchemaConsistent("only_on_one_server");
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> cluster.assertSchemaConsistent("only_on_one_server", "typo"));
+
+        assertEquals("No server in " + cluster + " has a database named typo", e.getMessage());
     }
 }

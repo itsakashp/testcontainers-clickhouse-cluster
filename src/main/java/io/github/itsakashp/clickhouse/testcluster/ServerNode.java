@@ -68,6 +68,14 @@ final class ServerNode extends ContainerMember implements ClusterNode {
     /** Like {@link #query(String)}, with its own timeout and ClickHouse settings. */
     String query(String sql, Duration timeout, Map<String, String> settings) {
         Objects.requireNonNull(sql, "sql");
-        return http.run(httpUrl(), sql, timeout, settings);
+        try {
+            return http.run(httpUrl(), sql, timeout, settings);
+        } catch (ClusterQueryException e) {
+            if (e.errorCode() == ClusterQueryException.NO_ERROR_CODE && isPaused()) {
+                throw new ClusterQueryException(
+                        hostname(), e.errorCode(), sql, e.getMessage() + ". It's paused.", e.getCause());
+            }
+            throw e;
+        }
     }
 }
