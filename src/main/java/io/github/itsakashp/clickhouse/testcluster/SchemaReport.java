@@ -28,7 +28,8 @@ public final class SchemaReport {
      *
      * @param kind what differs
      * @param database the table's database
-     * @param table the table
+     * @param table the table. The inner table of a materialized view is named after the view, e.g.
+     *     {@code totals (inner table)}, because its real name can differ between servers.
      * @param hosts servers whose definition differs from the most common one. On a tie, which is
      *     every difference between two servers, the first server's definition counts as the most
      *     common. For {@link Kind#MISSING_TABLE}, the servers that don't have the table.

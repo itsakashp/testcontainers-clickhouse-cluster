@@ -114,6 +114,19 @@ class PauseIT {
         cluster.awaitReplication();
     }
 
+    /** Otherwise all of its tables would look like they're missing. */
+    @Test
+    void comparingSchemasFailsIfAServerIsPaused() {
+        replica.pause();
+        try {
+            ClusterQueryException e = assertThrows(ClusterQueryException.class, cluster::schemaReport);
+
+            assertEquals("ch-s1-r2 didn't answer within 4 s. It's paused.", e.getMessage());
+        } finally {
+            replica.unpause();
+        }
+    }
+
     // ---------------------------------------------------------------- a paused Keeper
 
     @Test

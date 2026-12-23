@@ -379,6 +379,9 @@ public final class ClickHouseTestCluster implements Startable {
     /**
      * Fails if any server's table definitions differ from the others'.
      *
+     * <p>Replicas apply an {@code ALTER} of a replicated table one after the other. Call
+     * {@link #awaitReplication()} first if a replica may be behind, e.g. because it was paused.
+     *
      * @param databases databases to compare. None means every non-system database.
      * @throws AssertionError with the {@link SchemaReport} as its message
      * @throws IllegalArgumentException if no server has one of the given databases

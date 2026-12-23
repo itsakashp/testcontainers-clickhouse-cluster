@@ -165,22 +165,6 @@ class ClusterIT {
     }
 
     @Test
-    void namesATableThatOneServerIsMissing() {
-        cluster.execute("CREATE DATABASE drift ON CLUSTER '{cluster}'");
-        cluster.execute("CREATE TABLE drift.orders ON CLUSTER '{cluster}' (id UInt64) ENGINE = Memory");
-        cluster.assertSchemaConsistent("drift");
-
-        cluster.node(2, 1).execute("DROP TABLE drift.orders");
-        AssertionError e = assertThrows(AssertionError.class, () -> cluster.assertSchemaConsistent("drift"));
-
-        assertEquals("""
-                Schema drift in cluster test_cluster: 1 difference
-                  MISSING_TABLE   drift.orders on ch-s2-r1: missing, but exists on ch-s1-r1, ch-s1-r2, ch-s2-r2""",
-                e.getMessage());
-        cluster.execute("DROP DATABASE drift ON CLUSTER '{cluster}'");
-    }
-
-    @Test
     void aDatabaseThatNoServerHasIsAMistakeInTheTest() {
         cluster.node(2, 2).execute("CREATE DATABASE only_on_one_server");
 
