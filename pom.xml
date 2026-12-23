@@ -11,6 +11,7 @@
 
     <name>testcontainers-clickhouse-cluster</name>
     <description>A real sharded, replicated ClickHouse cluster for Java tests, on Testcontainers.</description>
+    <url>https://github.com/itsakashp/testcontainers-clickhouse-cluster</url>
     <inceptionYear>2026</inceptionYear>
 
     <licenses>
@@ -20,6 +21,20 @@
             <distribution>repo</distribution>
         </license>
     </licenses>
+
+    <developers>
+        <developer>
+            <id>itsakashp</id>
+            <name>Akash Purushotham</name>
+            <url>https://github.com/itsakashp</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:https://github.com/itsakashp/testcontainers-clickhouse-cluster.git</connection>
+        <developerConnection>scm:git:https://github.com/itsakashp/testcontainers-clickhouse-cluster.git</developerConnection>
+        <url>https://github.com/itsakashp/testcontainers-clickhouse-cluster</url>
+    </scm>
 
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
@@ -136,4 +151,66 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- What Maven Central needs on top of the normal build. RELEASING.md has the steps. -->
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>3.4.0</version>
+                        <executions>
+                            <execution>
+                                <id>sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <version>3.12.0</version>
+                        <executions>
+                            <execution>
+                                <id>javadoc</id>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.8</version>
+                        <executions>
+                            <execution>
+                                <id>sign</id>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <!-- Replaces the deploy step. Older versions don't work with Maven 3.10. -->
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <!-- An upload waits until someone presses Publish on the website. -->
+                            <autoPublish>false</autoPublish>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
