@@ -25,16 +25,19 @@ Use Maven 3.9 or 3.10. The publishing plugin doesn't work with Maven 4 yet.
    </settings>
    ```
 
-3. **Signing key.** Create a key, look up its fingerprint (the 40 characters under `sec`) and send
-   the public half to a key server:
+3. **Signing key.** Create it with your name and an address you don't mind sharing. A GitHub no-reply
+   address is fine.
 
    ```bash
    gpg --quick-generate-key "Your Name <you@example.com>" rsa4096 sign 2y
-   gpg --list-secret-keys
-   gpg --keyserver keyserver.ubuntu.com --send-keys FINGERPRINT
    ```
 
-   The name and address stay public on the key server for good. A GitHub no-reply address is fine.
+   Check the name and address it prints, because the key server in the next step keeps them for good.
+   Then send the public half there. Replace `FINGERPRINT` with the 40 characters printed under `pub`:
+
+   ```bash
+   gpg --keyserver keyserver.ubuntu.com --send-keys FINGERPRINT
+   ```
 
 ## Each release
 
