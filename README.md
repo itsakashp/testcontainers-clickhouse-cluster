@@ -11,7 +11,7 @@ static final ClickHouseTestCluster cluster =
                 .build(); // 4 servers + 1 Keeper, ready for ON CLUSTER DDL
 ```
 
-> **Status:** v0.1 is implemented and tested on ClickHouse 26.3, 26.8 and 26.12. It isn't on Maven Central yet, and the API may change before 1.0.
+> **Status:** 0.1.0 is tested on ClickHouse 26.3, 26.8 and 26.12. The API may change before 1.0.
 
 ## Why
 
