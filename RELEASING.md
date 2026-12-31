@@ -65,7 +65,15 @@ The steps are written for 0.1.0.
    git push origin main v0.1.0
    ```
 
-6. Set the version in `pom.xml` to the next snapshot, such as `0.2.0-SNAPSHOT`. Commit and push.
+6. Create the release page with the [GitHub CLI](https://cli.github.com):
+
+   ```bash
+   gh release create v0.1.0 --verify-tag --title 0.1.0
+   ```
+
+   Choose **Write my own** and describe what changed in a few lines. The page isn't public until you
+   choose **Publish release** at the end.
+7. Set the version in `pom.xml` to the next snapshot, such as `0.2.0-SNAPSHOT`. Commit and push.
 
 ## Trying it without uploading
 
