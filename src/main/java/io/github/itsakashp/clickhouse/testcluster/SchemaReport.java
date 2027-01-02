@@ -15,12 +15,29 @@ public final class SchemaReport {
     public enum Kind {
         /** The table exists on some servers and not on others. */
         MISSING_TABLE,
-        /** The engine differs, e.g. MergeTree on one server and ReplicatedMergeTree on another. */
+        /**
+         * The engine differs, e.g. MergeTree on one server and ReplicatedMergeTree on another. For a
+         * Distributed table, its cluster, target table and sharding key count as well.
+         */
         ENGINE_MISMATCH,
         /** The sorting, partition, primary or sampling key differs. */
         KEY_MISMATCH,
-        /** A column is missing, or its position, type or default differs. */
-        COLUMN_MISMATCH
+        /** A column is missing, or its position, type, default or codec differs. */
+        COLUMN_MISMATCH,
+        /** The table's TTL differs. */
+        TTL_MISMATCH,
+        /** A table setting differs, or only some servers set it. */
+        SETTING_MISMATCH,
+        /** A data-skipping index is missing, or its definition differs. */
+        INDEX_MISMATCH,
+        /** A projection is missing, or its definition differs. */
+        PROJECTION_MISMATCH,
+        /** A constraint is missing, or its definition differs. */
+        CONSTRAINT_MISMATCH,
+        /** The query of a view or materialized view differs. */
+        QUERY_MISMATCH,
+        /** The comment on a table or column differs. */
+        COMMENT_MISMATCH
     }
 
     /**
@@ -92,8 +109,10 @@ public final class SchemaReport {
                 .append("Schema drift in cluster ").append(clusterName).append(": ")
                 .append(differences.size())
                 .append(differences.size() == 1 ? " difference" : " differences");
+        // Most kinds fit into 15 characters. A longer one moves the whole column.
+        int kindWidth = differences.stream().mapToInt(d -> d.kind().name().length()).reduce(15, Math::max);
         for (Difference d : differences) {
-            out.append('\n').append(String.format("  %-15s %s.%s on %s: %s",
+            out.append('\n').append(String.format("  %-" + kindWidth + "s %s.%s on %s: %s",
                     d.kind(), d.database(), d.table(), String.join(", ", d.hosts()), d.detail()));
         }
         return out.toString();

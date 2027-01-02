@@ -22,6 +22,7 @@ class TsvTest {
     @Test
     void quotesNamesAndStrings() {
         assertEquals("'it\\'s a \\\\'", Tsv.literal("it's a \\"));
+        assertEquals("'two\\nlines'", Tsv.literal("two\nlines"));
         assertEquals("`odd \\` name`", Tsv.identifier("odd ` name"));
     }
 }

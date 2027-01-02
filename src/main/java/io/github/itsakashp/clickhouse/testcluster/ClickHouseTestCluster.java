@@ -351,9 +351,19 @@ public final class ClickHouseTestCluster implements Startable {
     // ---------------------------------------------------------------- schema
 
     /**
-     * Compares table definitions across every server: which tables exist, their engines, their
-     * sorting, partition, primary and sampling keys, and their columns (name, position, type and
-     * default).
+     * Compares table definitions across every server:
+     *
+     * <ul>
+     *   <li>which tables exist, with their engines and comments. For a {@code Distributed} table, also
+     *       its cluster, target table and sharding key
+     *   <li>sorting, partition, primary and sampling keys, TTLs and settings
+     *   <li>columns, with their positions, types, defaults, codecs and comments
+     *   <li>data-skipping indexes, projections and constraints
+     *   <li>the queries of views and materialized views
+     * </ul>
+     *
+     * <p>Anything else isn't compared, such as the arguments of other engines, TTLs of single columns
+     * and the {@code TO} table of a materialized view.
      *
      * @param databases databases to compare. None means every database except {@code system},
      *     {@code information_schema} and {@code INFORMATION_SCHEMA}.
@@ -379,9 +389,13 @@ public final class ClickHouseTestCluster implements Startable {
 
     /**
      * Fails if any server's table definitions differ from the others'.
+     * {@link #schemaReport(String...)} says what is compared.
      *
      * <p>Replicas apply an {@code ALTER} of a replicated table one after the other. Call
      * {@link #awaitReplication()} first if a replica may be behind, e.g. because it was paused.
+     *
+     * <p>ClickHouse doesn't replicate an {@code ALTER} that only changes settings or comments. Without
+     * {@code ON CLUSTER}, it stays on the server it ran on, even for a replicated table.
      *
      * @param databases databases to compare. None means every non-system database.
      * @throws AssertionError with the {@link SchemaReport} as its message

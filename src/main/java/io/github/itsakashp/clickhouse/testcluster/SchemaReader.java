@@ -37,13 +37,14 @@ final class SchemaReader {
 
         // A refreshable view fills a new .tmp table on every refresh, whenever its server gets to it.
         List<List<String>> tables = Tsv.rows(server.query("""
-                SELECT database, name, uuid, engine, sorting_key, partition_key, primary_key, sampling_key
+                SELECT database, name, uuid, engine, engine_full, create_table_query, as_select, comment,
+                    sorting_key, partition_key, primary_key, sampling_key
                 FROM system.tables
                 WHERE %s AND NOT is_temporary AND NOT startsWith(name, '.tmp.inner_id.')
                 """.formatted(filter)));
 
         Map<TableName, LinkedHashMap<String, Column>> columns = Tsv.rows(server.query("""
-                SELECT database, table, name, type, default_kind, default_expression
+                SELECT database, table, name, type, default_kind, default_expression, compression_codec, comment
                 FROM system.columns
                 WHERE %s
                 ORDER BY database, table, position
@@ -52,7 +53,11 @@ final class SchemaReader {
                         row -> new TableName(row.get(0), row.get(1)),
                         Collectors.toMap(
                                 row -> row.get(2),
-                                row -> new Column(row.get(3), (row.get(4) + " " + row.get(5)).strip()),
+                                row -> new Column(
+                                        row.get(3),
+                                        (row.get(4) + " " + Ddl.simplify(row.get(5))).strip(),
+                                        row.get(6),
+                                        row.get(7)),
                                 (a, b) -> a,
                                 LinkedHashMap::new)));
 
@@ -60,8 +65,26 @@ final class SchemaReader {
                 row -> row.get(2), row -> row.get(1), (a, b) -> a)); // not every database has UUIDs
         return tables.stream().collect(Collectors.toMap(
                 row -> new TableName(row.get(0), sameNameOnEveryServer(row.get(1), namesByUuid)),
-                row -> new Table(row.get(3), keys(row), columns.getOrDefault(
+                row -> table(row, columns.getOrDefault(
                         new TableName(row.get(0), row.get(1)), new LinkedHashMap<>()))));
+    }
+
+    private static Table table(List<String> row, LinkedHashMap<String, Column> columns) {
+        String engine = row.get(3);
+        String engineFull = row.get(4);
+        String createQuery = row.get(5);
+        return new Table(
+                // Other engines' arguments can differ on purpose, e.g. a replica's name.
+                engine.equals("Distributed") ? Ddl.engine(engineFull) : engine,
+                keys(row),
+                columns,
+                Ddl.ttl(engineFull),
+                Ddl.settings(engineFull),
+                Ddl.elements("INDEX", createQuery),
+                Ddl.elements("PROJECTION", createQuery),
+                Ddl.elements("CONSTRAINT", createQuery),
+                row.get(6),
+                row.get(7));
     }
 
     /** Names an inner table after its view, because the view's UUID can differ between servers. */
@@ -78,7 +101,7 @@ final class SchemaReader {
         LinkedHashMap<String, String> keys = new LinkedHashMap<>();
         List<String> names = List.of("sorting key", "partition key", "primary key", "sampling key");
         for (int i = 0; i < names.size(); i++) {
-            keys.put(names.get(i), row.get(4 + i));
+            keys.put(names.get(i), Ddl.simplify(row.get(8 + i)));
         }
         return keys;
     }

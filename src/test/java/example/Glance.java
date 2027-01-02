@@ -21,7 +21,7 @@ class Glance {
         cluster.keeper().pause();               // freeze Keeper
         cluster.awaitReplication();             // wait until every replica has caught up
         cluster.awaitDdlQueue();                // wait until every ON CLUSTER task has finished
-        cluster.assertSchemaConsistent();       // same tables and columns on every server
+        cluster.assertSchemaConsistent();       // same table definitions on every server
         cluster.network();                      // attach your own containers
         cluster.stop();
         // endregion glance

@@ -15,6 +15,21 @@ class SchemaComparisonTest {
 
     private static final Table ORDERS = table("ReplicatedMergeTree", "id", "id UInt64", "amount Int32");
 
+    /** No real table has all of these at once. */
+    private static final Table EVERYTHING = new Table(
+            "MergeTree",
+            Map.of(),
+            new LinkedHashMap<>(Map.of("id", new Column("UInt64", "", "CODEC(ZSTD(1))", "it's the key"))),
+            "day + toIntervalDay(1)",
+            Map.of("merge_with_ttl_timeout", "100"),
+            Map.of("i", "id TYPE minmax GRANULARITY 1"),
+            Map.of("p", "(SELECT id ORDER BY day)"),
+            Map.of("c", "CHECK id > 0"),
+            "SELECT id FROM db.orders",
+            "two\nlines");
+
+    private static final Table NOTHING = table("MergeTree", "", "id UInt64");
+
     @Test
     void findsNothingWhenEveryServerAgrees() {
         assertEquals(List.of(), compare(ORDERS, ORDERS, ORDERS));
@@ -61,6 +76,44 @@ class SchemaComparisonTest {
     }
 
     @Test
+    void reportsWhatOnlyOneServerHas() {
+        assertEquals(List.of(
+                "COLUMN_MISMATCH [host2] codec of column id is CODEC(ZSTD(1)), not none",
+                "COMMENT_MISMATCH [host2] comment on column id is 'it\\'s the key', not none",
+                "TTL_MISMATCH [host2] TTL is day + toIntervalDay(1), not none",
+                "SETTING_MISMATCH [host2] setting merge_with_ttl_timeout is 100, not unset",
+                "INDEX_MISMATCH [host2] index i exists only here",
+                "PROJECTION_MISMATCH [host2] projection p exists only here",
+                "CONSTRAINT_MISMATCH [host2] constraint c exists only here",
+                "QUERY_MISMATCH [host2] query is SELECT id FROM db.orders, not none",
+                "COMMENT_MISMATCH [host2] comment is 'two\\nlines', not none"),
+                compare(NOTHING, EVERYTHING, NOTHING));
+    }
+
+    @Test
+    void reportsWhatOnlyOneServerLacks() {
+        assertEquals(List.of(
+                "COLUMN_MISMATCH [host2] codec of column id is none, not CODEC(ZSTD(1))",
+                "COMMENT_MISMATCH [host2] comment on column id is none, not 'it\\'s the key'",
+                "TTL_MISMATCH [host2] TTL is none, not day + toIntervalDay(1)",
+                "SETTING_MISMATCH [host2] setting merge_with_ttl_timeout is unset, not 100",
+                "INDEX_MISMATCH [host2] index i is missing",
+                "PROJECTION_MISMATCH [host2] projection p is missing",
+                "CONSTRAINT_MISMATCH [host2] constraint c is missing",
+                "QUERY_MISMATCH [host2] query is none, not SELECT id FROM db.orders",
+                "COMMENT_MISMATCH [host2] comment is none, not 'two\\nlines'"),
+                compare(EVERYTHING, NOTHING, EVERYTHING));
+    }
+
+    @Test
+    void reportsAnIndexWithAnotherDefinition() {
+        assertEquals(List.of("INDEX_MISMATCH [host3] index i is id TYPE set(10) GRANULARITY 1, "
+                        + "not id TYPE minmax GRANULARITY 1"),
+                compare(indexed("id TYPE minmax GRANULARITY 1"), indexed("id TYPE minmax GRANULARITY 1"),
+                        indexed("id TYPE set(10) GRANULARITY 1")));
+    }
+
+    @Test
     void takesTheFirstServersSideInATie() {
         assertEquals(List.of("COLUMN_MISMATCH [host2] column amount is Int64, not Int32"),
                 compare(ORDERS, table("ReplicatedMergeTree", "id", "id UInt64", "amount Int64")));
@@ -82,7 +135,13 @@ class SchemaComparisonTest {
     private static Table table(String engine, String sortingKey, String... columns) {
         var byName = new LinkedHashMap<String, Column>();
         Arrays.stream(columns).map(column -> column.split(" ", 3)).forEach(parts ->
-                byName.put(parts[0], new Column(parts[1], parts.length > 2 ? parts[2] : "")));
-        return new Table(engine, Map.of("sorting key", sortingKey), byName);
+                byName.put(parts[0], new Column(parts[1], parts.length > 2 ? parts[2] : "", "", "")));
+        return new Table(engine, Map.of("sorting key", sortingKey), byName,
+                "", Map.of(), Map.of(), Map.of(), Map.of(), "", "");
+    }
+
+    private static Table indexed(String definition) {
+        return new Table("MergeTree", Map.of(), new LinkedHashMap<>(),
+                "", Map.of(), Map.of("i", definition), Map.of(), Map.of(), "", "");
     }
 }

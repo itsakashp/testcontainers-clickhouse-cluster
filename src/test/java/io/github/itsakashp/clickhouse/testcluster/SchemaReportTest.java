@@ -41,6 +41,19 @@ class SchemaReportTest {
     }
 
     @Test
+    void linesUpTablesAfterAKindWithALongName() {
+        assertEquals("""
+                Schema drift in cluster test_cluster: 2 differences
+                  CONSTRAINT_MISMATCH default.audit on ch-s1-r1: constraint c is missing
+                  TTL_MISMATCH        default.orders on ch-s1-r1: TTL is none, not day""",
+                new SchemaReport("test_cluster", List.of(
+                        new Difference(Kind.TTL_MISMATCH, "default", "orders",
+                                List.of("ch-s1-r1"), "TTL is none, not day"),
+                        new Difference(Kind.CONSTRAINT_MISMATCH, "default", "audit",
+                                List.of("ch-s1-r1"), "constraint c is missing"))).toString());
+    }
+
+    @Test
     void cannotBeModified() {
         assertThrows(UnsupportedOperationException.class, () -> drift.differences().clear());
     }

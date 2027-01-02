@@ -25,7 +25,7 @@ This library builds the whole cluster from two numbers, waits until it's actuall
 - **Ready means ready.** `start()` returns once every server answers, holds a Keeper session and can reach every other server.
 - **Failure injection.** Pause any server, or Keeper, to reproduce half-applied `ON CLUSTER` DDL and read-only replicas.
 - **Waits, not sleeps.** `awaitReplication()` and `awaitDdlQueue()`.
-- **Schema drift checks.** `assertSchemaConsistent()` compares tables and columns on every server and fails with a readable diff.
+- **Schema drift checks.** `assertSchemaConsistent()` compares the table definitions on every server, down to TTLs, indexes and view queries, and fails with a readable diff.
 - **No driver lock-in.** The library talks to ClickHouse over HTTP. Use JDBC, the ClickHouse Java client or anything else in your own code.
 - **Fast-fail defaults.** A 5 s `ON CLUSTER` timeout, 10 s Keeper sessions and a 1 GiB memory limit per server.
 
@@ -143,6 +143,30 @@ Pause `cluster.keeper()` instead to see how your code behaves when replicated ta
 
 A call that timed out isn't undone. A paused server runs the statement once it's unpaused, and a retrying `INSERT` goes through once Keeper is back.
 
+## Check for schema drift
+
+`assertSchemaConsistent()` fails when the servers don't all have the same tables, for example because someone forgot `ON CLUSTER`. It says which server, which table and what differs:
+
+```text
+Schema drift in cluster test_cluster: 2 differences
+  TTL_MISMATCH    default.orders on ch-s2-r1, ch-s2-r2: TTL is none, not day + toIntervalDay(90)
+  INDEX_MISMATCH  default.orders on ch-s2-r1, ch-s2-r2: index by_day is missing
+```
+
+It compares:
+
+- which tables exist, with their engines and comments. For a `Distributed` table, also its cluster, target table and sharding key
+- sorting, partition, primary and sampling keys, TTLs and settings
+- columns, with their order, types, defaults, codecs and comments
+- data-skipping indexes, projections and constraints
+- the queries of views and materialized views
+
+Anything else isn't compared, such as the arguments of other engines, TTLs of single columns and the `TO` table of a materialized view. Version 0.1.0 compares less: which tables exist, engines, keys, and the order, types and defaults of columns.
+
+ClickHouse doesn't replicate an `ALTER` that only changes settings or comments. Without `ON CLUSTER`, it stays on the server it ran on, even for a replicated table.
+
+`schemaReport()` returns the same differences as a list. Each one has a kind, such as `COMMENT_MISMATCH`, so a test can leave out what it doesn't care about.
+
 ## API at a glance
 
 ```java
@@ -160,7 +184,7 @@ cluster.node(2, 2).pause();             // freeze a server; unpause() resumes it
 cluster.keeper().pause();               // freeze Keeper
 cluster.awaitReplication();             // wait until every replica has caught up
 cluster.awaitDdlQueue();                // wait until every ON CLUSTER task has finished
-cluster.assertSchemaConsistent();       // same tables and columns on every server
+cluster.assertSchemaConsistent();       // same table definitions on every server
 cluster.network();                      // attach your own containers
 cluster.stop();
 ```
